@@ -667,6 +667,7 @@ class DocumentProcessor:
         file_extension: Optional[str] = None,
         preserve_tables: bool = True,
         include_position_metadata: bool = False,
+        respect_page_boundaries: bool = False,
     ) -> Union[List[str], List[Dict[str, Any]]]:
         """
         Split text into chunks.
@@ -678,8 +679,9 @@ class DocumentProcessor:
             file_extension: File extension (used for table-based file processing)
             preserve_tables: Whether to preserve table structure
             include_position_metadata: Whether to include position metadata
-                - True: Returns list of dicts with text, page_number, line_start, etc.
+                - True: Returns list of dicts with text, page_number, page_end, line_start, etc.
                 - False: Returns list of text strings (default)
+            respect_page_boundaries: Never put two pages/slides in one chunk (default False)
 
         Returns:
             List of chunk strings or list of chunk dictionaries with metadata
@@ -701,6 +703,7 @@ class DocumentProcessor:
             chunk_overlap=chunk_overlap,
             force_chunking=force_chunking,
             include_position_metadata=include_position_metadata,
+            respect_page_boundaries=respect_page_boundaries,
             page_tag_processor=self._page_tag_processor,
             image_processor=self._image_processor,
             chart_processor=self._chart_processor,
@@ -720,6 +723,7 @@ class DocumentProcessor:
         chunk_overlap: int = 200,
         preserve_tables: bool = True,
         include_position_metadata: bool = False,
+        respect_page_boundaries: bool = False,
         **kwargs
     ) -> ChunkResult:
         """
@@ -738,8 +742,9 @@ class DocumentProcessor:
             chunk_overlap: Overlap size between chunks
             preserve_tables: Whether to preserve table structure
             include_position_metadata: Whether to include position metadata
-                - True: Each chunk includes page_number, line_start, line_end, etc.
+                - True: Each chunk includes page_number, page_end, line_start, line_end, etc.
                 - False: Standard text chunks only (default)
+            respect_page_boundaries: Never put two pages/slides in one chunk (default False)
             **kwargs: Additional handler-specific options
 
         Returns:
@@ -787,7 +792,8 @@ class DocumentProcessor:
             chunk_overlap=chunk_overlap,
             file_extension=file_extension,
             preserve_tables=preserve_tables,
-            include_position_metadata=include_position_metadata
+            include_position_metadata=include_position_metadata,
+            respect_page_boundaries=respect_page_boundaries
         )
 
         # Return ChunkResult with source file info

@@ -209,6 +209,7 @@ def create_chunks(
     stride: Optional[int] = None,
     parent_chunk_size: Optional[int] = None,
     child_chunk_size: Optional[int] = None,
+    respect_page_boundaries: bool = False,
     **kwargs
 ) -> Union[List[str], List[Dict[str, Any]]]:
     """
@@ -243,10 +244,15 @@ def create_chunks(
         stride: Stride for sliding window strategy - future implementation
         parent_chunk_size: Parent chunk size for hierarchical strategy - future implementation
         child_chunk_size: Child chunk size for hierarchical strategy - future implementation
+        respect_page_boundaries: When the text has page/slide markers, never put two pages
+            in one chunk (no page merging, no overlap across pages, small chunks are not
+            merged into the previous page). Default False keeps the size-based merging.
 
     Returns:
         When include_position_metadata=True:
-            List of chunks with metadata [{"text", "page_number", "line_start", ...}, ...]
+            List of chunks with metadata [{"text", "page_number", "page_end", "line_start", ...}, ...]
+            (page_number: page of the chunk's first line after the metadata block,
+             page_end: page of its last non-blank line, never below page_number)
         When include_position_metadata=False:
             List of chunk texts ["chunk1", "chunk2", ...]
             
@@ -272,7 +278,8 @@ def create_chunks(
         page_tag_processor=page_tag_processor,
         image_processor=image_processor,
         chart_processor=chart_processor,
-        metadata_formatter=metadata_formatter
+        metadata_formatter=metadata_formatter,
+        respect_page_boundaries=respect_page_boundaries
     )
 
     # Return chunks without metadata
@@ -311,9 +318,16 @@ def create_chunks(
         body_start = start + lead.end() if lead and lead.end() < len(chunk) else start
         page_number = line_table[_find_line_index_by_pos(body_start, line_table, line_starts)].get("page", 1)
 
+        # Last page the chunk reaches (trailing blank lines do not count)
+        body_len = len(chunk.rstrip())
+        body_end = max(start + body_len - 1, body_start) if body_len else body_start
+        page_end = line_table[_find_line_index_by_pos(body_end, line_table, line_starts)].get("page", 1)
+        page_end = max(page_end, page_number)
+
         result.append({
             "text": chunk,
             "page_number": page_number,
+            "page_end": page_end,
             "line_start": line_start,
             "line_end": line_end,
             "global_start": start,
@@ -465,7 +479,8 @@ def _split_text(
     page_tag_processor: Optional[Any] = None,
     image_processor: Optional[Any] = None,
     chart_processor: Optional[Any] = None,
-    metadata_formatter: Optional[Any] = None
+    metadata_formatter: Optional[Any] = None,
+    respect_page_boundaries: bool = False
 ) -> List[str]:
     """
     Split text into chunks. (Internal use)
@@ -495,6 +510,7 @@ def _split_text(
         image_processor: ImageProcessor instance for custom image tag patterns
         chart_processor: ChartProcessor instance for custom chart tag patterns
         metadata_formatter: MetadataFormatter instance for custom metadata tag patterns
+        respect_page_boundaries: Never put two pages in one chunk (see create_chunks)
 
     Returns:
         List of chunks
@@ -544,7 +560,8 @@ def _split_text(
         logger.debug("Page markers found, using page-based chunking")
         chunks = _chunk_by_pages(
             text, chunk_size, chunk_overlap, is_table_based, force_chunking,
-            page_tag_processor, image_pattern, chart_pattern, metadata_pattern
+            page_tag_processor, image_pattern, chart_pattern, metadata_pattern,
+            respect_page_boundaries=respect_page_boundaries
         )
     else:
         # Find protected regions (HTML tables, chart blocks, Markdown tables, all tags)
@@ -576,7 +593,8 @@ def _split_text(
 
     # Merge tiny chunks with next chunk (prevents table-title isolation)
     cleaned_chunks = _merge_small_chunks(
-        cleaned_chunks, chunk_size, page_tag_processor
+        cleaned_chunks, chunk_size, page_tag_processor,
+        respect_page_boundaries=respect_page_boundaries
     )
 
     # Add metadata
@@ -595,6 +613,7 @@ def _merge_small_chunks(
     chunk_size: int,
     page_tag_processor: Optional[Any] = None,
     min_ratio: float = 0.1,
+    respect_page_boundaries: bool = False,
 ) -> List[str]:
     """
     Merge tiny chunks (< min_ratio of chunk_size) with the next chunk.
@@ -606,12 +625,15 @@ def _merge_small_chunks(
     - If chunk size < chunk_size * min_ratio, merge with next chunk
     - Allow chained merging (A+B still small → merge A+B+C)
     - Don't merge across page boundaries ([Page Number:], [Slide Number:], [Sheet:])
+    - A chunk still small after that is merged into the previous chunk, unless
+      respect_page_boundaries is set and it starts a new page
 
     Args:
         chunks: List of chunks
         chunk_size: Target chunk size
         page_tag_processor: PageTagProcessor for page marker detection
         min_ratio: Threshold ratio (default 0.1 = 10%)
+        respect_page_boundaries: Keep a small chunk that starts a page on its own
 
     Returns:
         List of merged chunks
@@ -654,7 +676,8 @@ def _merge_small_chunks(
 
         # Backward merge: if still small after forward merge attempts
         # (blocked by page boundary), merge into the previous chunk
-        if len(current) < threshold and result:
+        if (len(current) < threshold and result
+                and not (respect_page_boundaries and _starts_with_page_boundary(current))):
             result[-1] = result[-1] + "\n\n" + current
         else:
             result.append(current)

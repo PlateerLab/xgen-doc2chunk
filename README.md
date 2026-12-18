@@ -127,10 +127,16 @@ result = processor.extract_chunks(
 # Access position metadata per chunk
 if result.has_metadata:
     for chunk_data in result.chunks_with_metadata:
-        print(f"Page {chunk_data['page_number']}, "
+        print(f"Pages {chunk_data['page_number']}-{chunk_data['page_end']}, "
               f"Lines {chunk_data['line_start']}-{chunk_data['line_end']}: "
               f"{chunk_data['text'][:80]}...")
 ```
+
+`page_number` is the page of the chunk's first line, `page_end` the page of its last line.
+By default small pages are merged into one chunk. Pass `respect_page_boundaries=True` to
+`extract_chunks` (or `chunk_text`) to keep every page or slide in its own chunks: pages are not
+merged, no overlap crosses a page, and a page longer than 2.25 × `chunk_size` is split inside
+that page.
 
 ### Available OCR Engines
 
@@ -199,6 +205,24 @@ Options, under `config["spreadsheet"]`:
 
 ```python
 processor = DocumentProcessor(config={"spreadsheet": {"include_hidden": False}})
+```
+
+### Presentations
+
+- Each slide is a page (`[Slide Number: N]`). Text, tables, pictures and charts are ordered by
+  their position on the slide.
+- Shapes inside groups are read at any depth (up to 32 levels), placed by their position on the
+  slide.
+
+Options, under `config["presentation"]`:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `include_hidden_slides` | `True` | Keep slides hidden in the slide show. When `False`, they are left out and the other slides keep the file's slide numbers |
+| `cell_fill` | `False` | Add `data-fill` to table cells whose fill is set on the cell: `'#RRGGBB'` or a theme color name such as `accent2` |
+
+```python
+processor = DocumentProcessor(config={"presentation": {"include_hidden_slides": False}})
 ```
 
 ## Architecture

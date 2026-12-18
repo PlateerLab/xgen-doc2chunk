@@ -99,7 +99,8 @@ def chunk_by_pages(
     page_tag_processor = None,
     image_pattern: Optional[str] = None,
     chart_pattern: Optional[str] = None,
-    metadata_pattern: Optional[str] = None
+    metadata_pattern: Optional[str] = None,
+    respect_page_boundaries: bool = False
 ) -> List[str]:
     """
     Page-based text chunking.
@@ -125,6 +126,9 @@ def chunk_by_pages(
         image_pattern: Custom regex pattern for image tags
         chart_pattern: Custom regex pattern for chart blocks
         metadata_pattern: Custom regex pattern for metadata blocks
+        respect_page_boundaries: Keep every page in its own chunk(s): pages are not merged
+            and no overlap is carried from one page into the next. A page larger than the
+            split limit is still split, inside that page.
     """
     # Build page marker patterns from PageTagProcessor or use defaults
     if page_tag_processor is not None:
@@ -172,6 +176,10 @@ def chunk_by_pages(
     pending_overlap = ""  # Overlap content to prepend to next chunk
 
     for page_idx, (page_num, page_content) in enumerate(pages):
+        if respect_page_boundaries:
+            chunks.append(ensure_protected_region_integrity(page_content))
+            continue
+
         page_size = len(page_content)
 
         # Apply pending overlap to page content

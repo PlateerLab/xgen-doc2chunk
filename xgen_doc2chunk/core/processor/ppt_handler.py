@@ -3,6 +3,12 @@
 PPT Handler - PPT/PPTX Document Processor
 
 Class-based handler for PPT/PPTX files inheriting from BaseHandler.
+
+Options (DocumentProcessor config["presentation"]):
+- include_hidden_slides (default True): keep slides hidden in the slide show. When False,
+  hidden slides are left out and the other slides keep the file's slide numbers.
+- cell_fill (default False): add data-fill='#RRGGBB' (or a theme color name) to table
+  cells whose fill is set on the cell.
 """
 import logging
 from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
@@ -12,15 +18,9 @@ from xgen_doc2chunk.core.functions.chart_extractor import BaseChartExtractor
 from xgen_doc2chunk.core.processor.ppt_helper import (
     ElementType,
     SlideElement,
-    extract_text_with_bullets,
-    is_simple_table,
-    extract_simple_table_as_text,
-    convert_table_to_html,
     extract_table_as_text,
-    get_shape_position,
-    is_picture_shape,
-    process_image_shape,
-    process_group_shape,
+    iter_leaf_shapes,
+    process_shape,
     extract_slide_notes,
     merge_slide_elements,
 )
@@ -33,6 +33,14 @@ if TYPE_CHECKING:
     from xgen_doc2chunk.core.functions.chart_extractor import ChartData
 
 logger = logging.getLogger("document-processor")
+
+
+def is_hidden_slide(slide) -> bool:
+    """True when the slide is hidden in the slide show (p:sld show="0")."""
+    try:
+        return slide._element.get("show") in ("0", "false")
+    except Exception:
+        return False
 
 
 class PPTHandler(BaseHandler):
@@ -65,6 +73,17 @@ class PPTHandler(BaseHandler):
             storage_backend=self._image_processor.storage_backend,
         )
 
+    def _presentation_options(self) -> Dict[str, Any]:
+        opts = {}
+        try:
+            opts = dict((self._config or {}).get("presentation") or {})
+        except Exception:
+            opts = {}
+        return {
+            "include_hidden_slides": bool(opts.get("include_hidden_slides", True)),
+            "cell_fill": bool(opts.get("cell_fill", False)),
+        }
+
     def extract_text(
         self,
         current_file: "CurrentFile",
@@ -90,9 +109,10 @@ class PPTHandler(BaseHandler):
         """
         Fast plain-text extraction for pre-scan.
 
-        Iterates slides → shapes → text_frame paragraphs. Skips: charts, embedded
-        images, OLE objects, slide notes (slide notes 는 사용자가 발표용 메모로
-        쓰는 경우가 많아 PII 가능성은 낮음 — 필요시 후속 보강).
+        Iterates slides → shapes (groups expanded) → text_frame paragraphs. Skips: charts,
+        embedded images, OLE objects, slide notes (slide notes 는 사용자가 발표용 메모로
+        쓰는 경우가 많아 PII 가능성은 낮음 — 필요시 후속 보강). Hidden slides are always
+        read here: this pass looks for text that must not be missed.
         """
         file_path = current_file.get("file_path", "unknown")
         file_data = current_file.get("file_data", b"")
@@ -104,7 +124,8 @@ class PPTHandler(BaseHandler):
             prs = Presentation(_io.BytesIO(file_data))
             texts = []
             for slide in prs.slides:
-                for shape in slide.shapes:
+                leaf_shapes = list(iter_leaf_shapes(slide.shapes))
+                for shape in leaf_shapes:
                     if not getattr(shape, "has_text_frame", False):
                         continue
                     tf = shape.text_frame
@@ -113,7 +134,7 @@ class PPTHandler(BaseHandler):
                         if line:
                             texts.append(line)
                 # 표가 있으면 cell 텍스트도 수집
-                for shape in slide.shapes:
+                for shape in leaf_shapes:
                     if getattr(shape, "has_table", False):
                         table = shape.table
                         for row in table.rows:
@@ -141,24 +162,17 @@ class PPTHandler(BaseHandler):
             preprocessed = self.preprocess(prs)
             prs = preprocessed.clean_content  # TRUE SOURCE
 
+            options = self._presentation_options()
             result_parts = []
             processed_images: Set[str] = set()
             total_tables = 0
             total_images = 0
             total_charts = 0
+            hidden_skipped = 0
 
-            # Pre-extract all charts using ChartExtractor
-            file_stream.seek(0)
-            chart_data_list = self.chart_extractor.extract_all_from_file(file_stream)
-            chart_idx = [0]  # Mutable container for closure
-
-            def get_next_chart() -> str:
-                """Callback to get the next pre-extracted chart content."""
-                if chart_idx[0] < len(chart_data_list):
-                    chart_data = chart_data_list[chart_idx[0]]
-                    chart_idx[0] += 1
-                    return self._format_chart_data(chart_data)
-                return ""
+            def format_chart(chart) -> str:
+                """Chart content for the chart shape being processed."""
+                return self._format_chart_data(self.chart_extractor.extract(chart))
 
             if extract_metadata:
                 metadata_text = self.extract_and_format_metadata(prs)
@@ -167,6 +181,10 @@ class PPTHandler(BaseHandler):
                     result_parts.append("")
 
             for slide_idx, slide in enumerate(prs.slides):
+                if not options["include_hidden_slides"] and is_hidden_slide(slide):
+                    hidden_skipped += 1
+                    continue
+
                 slide_tag = self.create_slide_tag(slide_idx + 1)
                 result_parts.append(f"\n{slide_tag}\n")
 
@@ -174,80 +192,18 @@ class PPTHandler(BaseHandler):
 
                 for shape in slide.shapes:
                     try:
-                        position = get_shape_position(shape)
-                        shape_id = shape.shape_id if hasattr(shape, 'shape_id') else id(shape)
-
-                        if shape.has_table:
-                            if is_simple_table(shape.table):
-                                simple_text = extract_simple_table_as_text(shape.table)
-                                if simple_text:
-                                    elements.append(SlideElement(
-                                        element_type=ElementType.TEXT,
-                                        content=simple_text,
-                                        position=position,
-                                        shape_id=shape_id
-                                    ))
-                            else:
-                                table_html = convert_table_to_html(shape.table)
-                                if table_html:
-                                    total_tables += 1
-                                    elements.append(SlideElement(
-                                        element_type=ElementType.TABLE,
-                                        content=table_html,
-                                        position=position,
-                                        shape_id=shape_id
-                                    ))
-
-                        elif is_picture_shape(shape):
-                            image_tag = process_image_shape(shape, processed_images, self.format_image_processor)
-                            if image_tag:
-                                total_images += 1
-                                elements.append(SlideElement(
-                                    element_type=ElementType.IMAGE,
-                                    content=image_tag,
-                                    position=position,
-                                    shape_id=shape_id
-                                ))
-
-                        elif shape.has_chart:
-                            # Use pre-extracted chart via callback
-                            chart_text = get_next_chart()
-                            if chart_text:
-                                total_charts += 1
-                                elements.append(SlideElement(
-                                    element_type=ElementType.CHART,
-                                    content=chart_text,
-                                    position=position,
-                                    shape_id=shape_id
-                                ))
-
-                        elif hasattr(shape, "text_frame") and shape.text_frame:
-                            text_content = extract_text_with_bullets(shape.text_frame)
-                            if text_content:
-                                elements.append(SlideElement(
-                                    element_type=ElementType.TEXT,
-                                    content=text_content,
-                                    position=position,
-                                    shape_id=shape_id
-                                ))
-
-                        elif hasattr(shape, "text") and shape.text.strip():
-                            elements.append(SlideElement(
-                                element_type=ElementType.TEXT,
-                                content=shape.text.strip(),
-                                position=position,
-                                shape_id=shape_id
-                            ))
-
-                        elif hasattr(shape, "shapes"):
-                            group_elements = process_group_shape(shape, processed_images, self.format_image_processor)
-                            elements.extend(group_elements)
-
+                        elements.extend(process_shape(
+                            shape, processed_images, self.format_image_processor,
+                            chart_formatter=format_chart, cell_fill=options["cell_fill"],
+                        ))
                     except Exception as shape_e:
                         self.logger.warning(f"Error processing shape in slide {slide_idx + 1}: {shape_e}")
                         continue
 
                 elements.sort(key=lambda e: e.sort_key)
+                total_tables += sum(1 for e in elements if e.element_type == ElementType.TABLE)
+                total_images += sum(1 for e in elements if e.element_type == ElementType.IMAGE)
+                total_charts += sum(1 for e in elements if e.element_type == ElementType.CHART)
                 slide_content = merge_slide_elements(elements)
 
                 if slide_content.strip():
@@ -261,7 +217,8 @@ class PPTHandler(BaseHandler):
 
             result = "".join(result_parts)
             self.logger.info(f"Enhanced PPT: {len(prs.slides)} slides, {total_tables} tables, "
-                           f"{total_images} images, {total_charts} charts")
+                           f"{total_images} images, {total_charts} charts"
+                           + (f", {hidden_skipped} hidden slides skipped" if hidden_skipped else ""))
 
             return result
 
@@ -297,14 +254,18 @@ class PPTHandler(BaseHandler):
             file_data = current_file.get("file_data", b"")
             file_stream = self.get_file_stream(current_file)
             prs = self.file_converter.convert(file_data, file_stream)
+            include_hidden = self._presentation_options()["include_hidden_slides"]
             result_parts = []
 
             for slide_idx, slide in enumerate(prs.slides):
+                if not include_hidden and is_hidden_slide(slide):
+                    continue
+
                 slide_tag = self.create_slide_tag(slide_idx + 1)
                 result_parts.append(f"\n{slide_tag}\n")
 
                 slide_texts = []
-                for shape in slide.shapes:
+                for shape in iter_leaf_shapes(slide.shapes):
                     try:
                         if hasattr(shape, "text") and shape.text.strip():
                             slide_texts.append(shape.text.strip())

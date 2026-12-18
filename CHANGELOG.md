@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-18
+
+프레젠테이션(PPTX)의 그룹 도형 처리를 바로잡고, 청크를 페이지·슬라이드 단위로 끊는 선택지를 더했다.
+기본 설정에서 출력이 달라지는 것은 그룹 안 글이 늘어나고 그룹 안 도형의 순서가 슬라이드 위치를 따르는 것뿐이다.
+
+### Fixed
+- 그룹 안의 그룹(2단 이상)에 든 글·그림·표를 버렸다. 32단까지 펼친다. `PPTHandler.extract_text_fast`와
+  단순 추출(폴백) 경로도 그룹을 펼친다.
+- 그룹 안 도형 하나에서 오류가 나면 그 그룹의 나머지 도형을 모두 버렸다. 그 도형만 건너뛴다.
+- 그룹 안 차트는 미리 뽑은 차트 목록에만 들어가고 본문에서는 쓰이지 않아, 그 뒤 차트들이 하나씩 앞 차트의
+  데이터를 받았다. 차트는 그 차트 도형에서 바로 읽는다.
+- 그룹 안 도형의 위치를 그룹의 자식 좌표(`chOff`·`chExt`) 그대로 써서, 옮기거나 크기를 바꾼 그룹의 글이
+  슬라이드의 엉뚱한 자리 순서로 나왔다. 슬라이드 좌표로 바꿔 정렬한다.
+
+### Added
+- `config["presentation"]`: `include_hidden_slides`(기본 True. False 이면 숨긴 슬라이드를 빼고, 나머지
+  슬라이드는 파일의 슬라이드 번호를 그대로 쓴다), `cell_fill`(기본 False. 셀에 직접 지정한 단색 채우기를
+  `data-fill='#RRGGBB'` 또는 테마 색 이름으로 남긴다. 6자리 16진수와 정해진 테마 색 이름만 받는다).
+- 위치 메타데이터의 `page_end`: 청크 마지막 줄의 페이지(`page_number` 이상).
+- `respect_page_boundaries`(`create_chunks`·`DocumentProcessor.chunk_text`·`extract_chunks`, 기본 False):
+  두 페이지·슬라이드를 한 청크에 넣지 않는다. 페이지를 합치지 않고, 페이지 사이 겹침을 넣지 않고, 작은
+  청크를 앞 페이지 청크에 붙이지 않는다. `chunk_size` 의 2.25배를 넘는 페이지는 그 페이지 안에서 나눈다.
+- 테스트 17개(`tests/test_pptx_structure.py`, `tests/test_page_boundaries.py`).
+
 ## [0.5.0] - 2026-10-06
 
 워크시트(엑셀·CSV) 처리를 다시 짰다. 시트는 격자 모델(`excel_helper/sheet_grid.py`)로 읽고, 표 감지와

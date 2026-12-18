@@ -4,15 +4,57 @@ PPT 테이블 처리 모듈
 포함 함수:
 - is_simple_table(): 단순 표인지 확인
 - extract_simple_table_as_text(): 단순 표를 텍스트로 추출
-- convert_table_to_html(): 테이블을 HTML로 변환 (병합 지원)
+- convert_table_to_html(): 테이블을 HTML로 변환 (병합 지원, 선택: 셀 채우기 색)
+- get_cell_fill(): 셀에 직접 지정한 채우기 색
 - extract_table_as_text(): 테이블을 평문으로 추출
 
 병합 셀(rowspan, colspan) 정확히 처리
 """
 import logging
-from typing import Dict
+import re
+from typing import Dict, Optional
+
+from pptx.oxml.ns import qn
 
 logger = logging.getLogger("document-processor")
+
+# data-fill 에 쓸 수 있는 값만 받는다 (파일 속 임의 문자열이 HTML 속성으로 나가지 않게).
+_HEX_COLOR = re.compile(r"[0-9A-Fa-f]{6}")
+_SCHEME_COLORS = frozenset({
+    "bg1", "bg2", "tx1", "tx2", "dk1", "dk2", "lt1", "lt2",
+    "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+})
+
+
+def get_cell_fill(cell) -> Optional[str]:
+    """
+    셀에 직접 지정한 단색 채우기를 돌려줍니다.
+
+    Returns:
+        '#RRGGBB' (RGB 지정), 테마 색 이름 ('accent2' 등, 밝기 보정 제외) 또는 None
+        (채우기 없음, 표 스타일에서 온 색, 그라데이션·무늬)
+    """
+    try:
+        tc_pr = cell._tc.tcPr
+        if tc_pr is None:
+            return None
+        solid = tc_pr.find(qn("a:solidFill"))
+        if solid is None or len(solid) == 0:
+            return None
+        color = solid[0]
+        if color.tag == qn("a:srgbClr"):
+            value = color.get("val") or ""
+            return "#" + value.upper() if _HEX_COLOR.fullmatch(value) else None
+        if color.tag == qn("a:schemeClr"):
+            value = color.get("val") or ""
+            return value if value in _SCHEME_COLORS else None
+        if color.tag == qn("a:sysClr"):
+            value = color.get("lastClr") or ""
+            return "#" + value.upper() if _HEX_COLOR.fullmatch(value) else None
+        return None
+    except Exception:
+        return None
 
 
 def is_simple_table(table) -> bool:
@@ -71,13 +113,15 @@ def extract_simple_table_as_text(table) -> str:
         return ""
 
 
-def convert_table_to_html(table) -> str:
+def convert_table_to_html(table, cell_fill: bool = False) -> str:
     """
     테이블을 HTML 형식으로 변환합니다.
     병합된 셀(rowspan, colspan)을 정확히 처리합니다.
     
     Args:
         table: python-pptx의 Table 객체
+        cell_fill: 셀에 직접 지정한 채우기 색을 data-fill 속성으로 남길지
+                   ('#RRGGBB' 또는 테마 색 이름, get_cell_fill 참고)
         
     Returns:
         HTML 테이블 문자열
@@ -115,7 +159,8 @@ def convert_table_to_html(table) -> str:
                             cell_info[r][c] = {
                                 'rowspan': rowspan,
                                 'colspan': colspan,
-                                'text': cell.text.strip() if cell.text else ""
+                                'text': cell.text.strip() if cell.text else "",
+                                'fill': get_cell_fill(cell) if cell_fill else None
                             }
                         else:
                             cell_info[r][c] = 'skip'
@@ -139,7 +184,8 @@ def convert_table_to_html(table) -> str:
                     info = {
                         'rowspan': 1,
                         'colspan': 1,
-                        'text': cell.text.strip() if cell.text else ""
+                        'text': cell.text.strip() if cell.text else "",
+                        'fill': get_cell_fill(cell) if cell_fill else None
                     }
                 
                 # 태그 결정 (첫 행은 th, 나머지는 td)
@@ -151,6 +197,8 @@ def convert_table_to_html(table) -> str:
                     attrs.append(f"rowspan='{info['rowspan']}'")
                 if info['colspan'] > 1:
                     attrs.append(f"colspan='{info['colspan']}'")
+                if info.get('fill'):
+                    attrs.append(f"data-fill='{info['fill']}'")
                 
                 attr_str = " " + " ".join(attrs) if attrs else ""
                 

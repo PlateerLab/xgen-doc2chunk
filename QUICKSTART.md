@@ -477,7 +477,7 @@ result = processor.extract_chunks(
 # Access metadata
 if result.has_metadata:
     for chunk_data in result.chunks_with_metadata:
-        print(f"Page: {chunk_data['page_number']}")
+        print(f"Pages: {chunk_data['page_number']}-{chunk_data['page_end']}")
         print(f"Lines: {chunk_data['line_start']}-{chunk_data['line_end']}")
         print(f"Position: {chunk_data['global_start']}-{chunk_data['global_end']}")
         print(f"Text: {chunk_data['text'][:100]}...")
@@ -662,7 +662,8 @@ class DocumentProcessor:
         chunk_size: int = 1000,
         chunk_overlap: int = 200,
         preserve_tables: bool = True,
-        include_position_metadata: bool = False
+        include_position_metadata: bool = False,
+        respect_page_boundaries: bool = False
     ) -> ChunkResult
     
     def chunk_text(
@@ -672,7 +673,8 @@ class DocumentProcessor:
         chunk_overlap: int = 200,
         file_extension: Optional[str] = None,
         preserve_tables: bool = True,
-        include_position_metadata: bool = False
+        include_position_metadata: bool = False,
+        respect_page_boundaries: bool = False
     ) -> Union[List[str], List[Dict]]
     
     # Properties
