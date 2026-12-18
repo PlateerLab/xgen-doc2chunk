@@ -86,19 +86,14 @@ class PPTChartExtractor(BaseChartExtractor):
             # Open presentation
             prs = Presentation(file_obj)
             
-            # Iterate slides in order
+            from xgen_doc2chunk.core.processor.ppt_helper.ppt_shape import iter_leaf_shapes
+
+            # Iterate slides in order; groups are expanded at any depth
             for slide in prs.slides:
-                for shape in slide.shapes:
-                    if shape.has_chart:
+                for shape in iter_leaf_shapes(slide.shapes):
+                    if getattr(shape, 'has_chart', False):
                         chart_data = self.extract(shape.chart)
                         charts.append(chart_data)
-                    
-                    # Check group shapes
-                    if hasattr(shape, 'shapes'):
-                        for sub_shape in shape.shapes:
-                            if hasattr(sub_shape, 'has_chart') and sub_shape.has_chart:
-                                chart_data = self.extract(sub_shape.chart)
-                                charts.append(chart_data)
             
             logger.info(f"Extracted {len(charts)} charts from PowerPoint file")
             
