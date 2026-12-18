@@ -671,6 +671,93 @@ def test_arrow_with_a_missing_end_is_unresolved_not_inferred(tmp_path, make_proc
     assert line == "[Arrow] NODE_A -> ? [unresolved]"
 
 
+# --- 0.6.3: arrows drawn on a picture ------------------------------------------
+
+def _arrow_lines(processor, path):
+    return [l for l in processor.extract_text(path).splitlines() if l.startswith("[Arrow]")]
+
+
+def test_arrow_drawn_on_a_picture_points_into_it(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    pic = _picture(slide.shapes, "red", Inches(2), Inches(1), Inches(4), Inches(2))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(3), Inches(1.5), Inches(4), Inches(2.5))
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "on_picture.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    pic_id = _by_shape(s, pic)["id"]
+    (arrow,) = _rels(s, "arrow")
+    assert (arrow["source"], arrow["target"]) == (pic_id, pic_id)
+    assert (arrow["source_method"], arrow["target_method"]) == ("inside", "inside")
+    assert arrow["source_at"] == [0.25, 0.25] and arrow["target_at"] == [0.5, 0.75]
+    assert arrow["confidence"] == 0.5
+    assert "connector_inferred" in _codes(s) and "connector_unresolved" not in _codes(s)
+    (fig,) = s["figures"]
+    name = f"figure {fig['id']}"
+    assert _arrow_lines(processor, path) == [f"[Arrow] {name} at (0.25,0.25) -> {name} at (0.50,0.75) [inferred 0.50]"]
+
+
+def test_arrow_from_a_label_on_a_picture_to_a_spot_in_it(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    pic = _picture(slide.shapes, "red", Inches(2), Inches(1), Inches(6), Inches(5))
+    _box(slide.shapes, "NODE_A", Inches(3), Inches(2))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(4.5), Inches(2.5), Inches(6.5), Inches(4.5))
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "label_on_picture.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    (arrow,) = _rels(s, "arrow")
+    assert arrow["source"] == _by_text(s, "NODE_A")["id"] and arrow["source_method"] == "nearest"
+    assert arrow["target"] == _by_shape(s, pic)["id"] and arrow["target_method"] == "inside"
+    assert arrow["target_at"] == [0.75, 0.7] and "source_at" not in arrow
+    assert arrow["confidence"] == 0.5
+    (fig,) = s["figures"]
+    assert _arrow_lines(processor, path) == [f"[Arrow] NODE_A -> figure {fig['id']} at (0.75,0.70) [inferred 0.50]"]
+
+
+def test_short_arrow_from_a_label_still_reaches_the_picture(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    pic = _picture(slide.shapes, "red", Inches(2), Inches(1), Inches(6), Inches(5))
+    _box(slide.shapes, "NODE_A", Inches(3), Inches(2))
+    # both ends lie within the snap distance of the label; the far one points into the picture
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(4.5), Inches(2.5), Inches(4.75), Inches(2.5))
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "short_on_picture.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    (arrow,) = _rels(s, "arrow")
+    assert arrow["source"] == _by_text(s, "NODE_A")["id"]
+    assert arrow["target"] == _by_shape(s, pic)["id"] and arrow["target_at"] == [0.458, 0.3]
+    assert "connector_unresolved" not in _codes(s)
+    (fig,) = s["figures"]
+    assert _arrow_lines(processor, path) == [f"[Arrow] NODE_A -> figure {fig['id']} at (0.46,0.30) [inferred 0.50]"]
+
+
+def test_plain_lines_and_arrows_inside_text_boxes_do_not_point_inside(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    _picture(slide.shapes, "red", Inches(1), Inches(1), Inches(3), Inches(3))
+    slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(1.5), Inches(2), Inches(3.5), Inches(2))  # no arrowhead
+    _box(slide.shapes, "WIDE_BOX", Inches(5), Inches(1), Inches(4), Inches(3))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(6), Inches(2), Inches(8), Inches(2))
+    _arrowhead(c, "a:tailEnd")  # e.g. a dimension mark drawn inside a text box
+    path = _save(prs, tmp_path, "not_inside.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    assert _rels(s, "line") == []
+    (arrow,) = _rels(s, "arrow")
+    assert (arrow["source"], arrow["target"]) == (None, None)
+    assert "connector_unresolved" in _codes(s)
+    assert _arrow_lines(processor, path) == []
+
+
 # --- 0.6.1: lines that look like headings but are not -------------------------
 
 def _bold(shape):
