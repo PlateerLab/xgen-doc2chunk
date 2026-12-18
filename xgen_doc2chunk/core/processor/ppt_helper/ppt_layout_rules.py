@@ -107,6 +107,7 @@ _BLOCK_ARROWS: Dict[str, Tuple[int, int, bool]] = {
 class RuleConfig:
     """규칙 기준값 (길이는 EMU)."""
     connector_snap: int = _inch(0.3)
+    connector_inside_confidence: float = 0.5  # 화살표 끝이 감싼 그림 속 한 곳을 가리킬 때
     block_arrow_reach: int = _inch(1.0)
     figure_touch: int = _inch(0.05)
     figure_group_gap: int = _inch(0.3)
@@ -438,20 +439,26 @@ class _SlideRules:
             if e["kind"] not in ("connector", "group") and e.get("shape_id") is not None:
                 by_shape.setdefault(e["shape_id"], e)
         nodes = self.nodes()
+        node_by_id = {n["id"]: n for n in nodes}
         snap = self.cfg.connector_snap
 
-        def resolve(ref, point, other, exclude):
+        def resolve(ref, point, other, exclude, into_picture):
+            """끝 하나를 (요소 id, 방법, 신뢰도, 그 요소 안 위치 비율 또는 None) 으로 정한다."""
             if ref and ref.get("shape_id") in by_shape:
-                return by_shape[ref["shape_id"]]["id"], "bound", 1.0
+                return by_shape[ref["shape_id"]]["id"], "bound", 1.0, None
             if point is None:
-                return None, None, 0.0
-            best = None
+                return None, None, 0.0, None
+            best = around = None
             for n in nodes:
-                if n["id"] == exclude:
+                if n["id"] in exclude:
                     continue
                 r = rect_of(n)
                 if other is not None and contains_point(r, point) and contains_point(r, other):
-                    continue  # 선 전체를 감싼 틀
+                    # 선 전체를 감싼 틀은 이은 대상이 아니다. 다만 화살표를 감싼 것이 그림이면 화살표는
+                    # 그림 속 한 곳을 가리키므로, 다른 후보가 없을 때 그 그림과 그 안의 위치로 잇는다.
+                    if into_picture and n["kind"] == "picture" and (around is None or area(r) < area(rect_of(around))):
+                        around = n
+                    continue
                 d = point_distance(point, r)
                 if d > snap:
                     continue
@@ -459,35 +466,60 @@ class _SlideRules:
                 if best is None or key < best[0]:
                     best = (key, n)
             if best is None:
-                return None, None, 0.0
+                if around is None:
+                    return None, None, 0.0, None
+                r = rect_of(around)
+                w, h = (r[2] - r[0]) or 1, (r[3] - r[1]) or 1
+                at = [round((point[0] - r[0]) / w, 3), round((point[1] - r[1]) / h, 3)]
+                return around["id"], "inside", self.cfg.connector_inside_confidence, at
             d = best[0][0]
-            return best[1]["id"], "nearest", round(0.9 - 0.6 * (d / snap if snap else 1.0), 2)
+            return best[1]["id"], "nearest", round(0.9 - 0.6 * (d / snap if snap else 1.0), 2), None
 
         for c in self.kind("connector"):
             info = c.get("connector") or {}
             p0, p1 = info.get("begin"), info.get("end")
-            begin = resolve(info.get("begin_ref"), p0, p1, c["id"])
-            end = resolve(info.get("end_ref"), p1, p0, c["id"])
             head, tail = info.get("head"), info.get("tail")
-            src, tgt = (end, begin) if (head and not tail) else (begin, end)
             rtype = "arrow" if (head or tail) else "line"
+            into = rtype == "arrow"
+            begin = resolve(info.get("begin_ref"), p0, p1, {c["id"]}, into)
+            end = resolve(info.get("end_ref"), p1, p0, {c["id"]}, into)
+            if into and begin[0] is not None and begin[0] == end[0] and begin[1] == end[1] == "nearest" \
+                    and not (p0 is not None and p0 == p1):
+                # 짧은 화살표는 양끝이 한 요소 근처로 잡힌다. 그 요소에서 먼 끝을 그 요소 없이 다시 찾고
+                # (예: 그림 위 라벨에서 그림 속 한 곳을 가리키는 화살표), 없으면 아래에서 끝을 비운다.
+                # 화살촉 없는 선(밑줄 · 구분선일 수 있음)은 그대로 둔다.
+                shared = rect_of(node_by_id[begin[0]])
+                skip = {c["id"], begin[0]}
+                if point_distance(p1, shared) >= point_distance(p0, shared):
+                    again = resolve(None, p1, p0, skip, into)
+                    end = again if again[0] is not None else end
+                else:
+                    again = resolve(None, p0, p1, skip, into)
+                    begin = again if again[0] is not None else begin
+            src, tgt = (end, begin) if (head and not tail) else (begin, end)
             if rtype == "line" and src[0] is None and tgt[0] is None:
                 continue
             if src[0] is not None and src[0] == tgt[0]:
                 if p0 is not None and p0 == p1:
                     continue  # 길이 0 인 선: 이은 것이 없다
-                if "bound" not in (src[1], tgt[1]):
-                    tgt = (None, None, 0.0)
-            self.relate({
+                # 양끝이 한 그림 안이면 그 그림 속 한 곳에서 다른 곳을 가리키는 화살표로 둔다.
+                if "bound" not in (src[1], tgt[1]) and (src[1], tgt[1]) != ("inside", "inside"):
+                    tgt = (None, None, 0.0, None)
+            rel = {
                 "type": rtype, "via": c["id"], "source": src[0], "target": tgt[0],
                 "directed": bool(head) != bool(tail), "bidirectional": bool(head and tail),
                 "source_method": src[1], "target_method": tgt[1],
                 "confidence": round(min(src[2], tgt[2]), 2),
-            })
+            }
+            if src[3] is not None:
+                rel["source_at"] = src[3]
+            if tgt[3] is not None:
+                rel["target_at"] = tgt[3]
+            self.relate(rel)
             if rtype == "arrow":
                 if src[0] is None or tgt[0] is None:
                     self.warn("connector_unresolved", c["id"], "warning")
-                elif "nearest" in (src[1], tgt[1]):
+                elif {"nearest", "inside"} & {src[1], tgt[1]}:
                     self.warn("connector_inferred", c["id"])
 
     def _block_arrows(self) -> None:

@@ -838,16 +838,32 @@ def _piece_region(figure_bbox: Sequence[float], piece_bbox: Sequence[float]) -> 
     return f"piece ({x0:.2f},{y0:.2f})-({x1:.2f},{y1:.2f})"
 
 
-def _describe(slide: Dict[str, Any], key: Optional[str]) -> str:
+def _point_at(frame: Sequence[float], box: Sequence[float], at: Sequence[float]) -> str:
+    """box 안 비율 위치 at 을 frame(묶음 또는 그 요소) 안 비율 좌표로 적는다."""
+    fx, fy, fw, fh = frame
+    px, py, pw, ph = box
+
+    def frac(value: float, origin: float, size: float) -> float:
+        return min(max((value - origin) / size, 0.0), 1.0) if size > 0 else 0.0
+
+    x = frac(px + at[0] * max(pw, 0), fx, fw)
+    y = frac(py + at[1] * max(ph, 0), fy, fh)
+    return f"at ({x:.2f},{y:.2f})"
+
+
+def _describe(slide: Dict[str, Any], key: Optional[str], at: Optional[Sequence[float]] = None) -> str:
+    """관계 끝의 이름. at 은 화살표가 그 요소(그림) 안에서 가리키는 곳의 비율 위치."""
     if not key:
         return "?"
     by_id = {e["id"]: e for e in slide.get("elements") or []}
     e = by_id.get(key)
     if e is None:
         return key
+    if at is not None and not e.get("bbox"):
+        at = None
     if e.get("text"):
         return first_line(e["text"], 60)
-    if e.get("inner_text") and by_id.get(e["inner_text"], {}).get("text"):
+    if at is None and e.get("inner_text") and by_id.get(e["inner_text"], {}).get("text"):
         return first_line(by_id[e["inner_text"]]["text"], 60)
     if e.get("figure"):
         fig = next((f for f in slide.get("figures") or [] if f["id"] == e["figure"]), None)
@@ -855,6 +871,9 @@ def _describe(slide: Dict[str, Any], key: Optional[str]) -> str:
             name = first_line(by_id[fig["caption"]]["text"], 60)
         else:
             name = f"figure {e['figure']}"
+        if at is not None:
+            # 그림 속 한 곳을 가리키면 묶음 전체 안 비율 좌표로 그 곳을 밝힌다.
+            return name + " " + _point_at((fig or {}).get("bbox") or e["bbox"], e["bbox"], at)
         # 여러 조각으로 된 묶음이면 어느 조각인지 묶음 안 비율 좌표로 밝힌다
         # (조각끼리 이은 화살표가 'figure X -> figure X' 로 보이지 않게).
         if fig and len(fig.get("members") or []) > 1 and fig.get("bbox") and e.get("bbox"):
@@ -863,8 +882,10 @@ def _describe(slide: Dict[str, Any], key: Optional[str]) -> str:
                 name += " " + piece
         return name
     if e.get("caption") and by_id.get(e["caption"], {}).get("text"):
-        return first_line(by_id[e["caption"]]["text"], 60)
-    return f"{e['kind']} {e['id']}"
+        name = first_line(by_id[e["caption"]]["text"], 60)
+    else:
+        name = f"{e['kind']} {e['id']}"
+    return name + (" " + _point_at(e["bbox"], e["bbox"], at) if at is not None else "")
 
 
 def _grid_html(slide: Dict[str, Any], grid: Dict[str, Any]) -> str:
@@ -974,9 +995,9 @@ def render_slide_text(slide: Dict[str, Any]) -> str:
         if rel["type"] != "arrow" or not (rel.get("source") or rel.get("target")):
             continue
         arrow = "<->" if rel.get("bidirectional") else ("->" if rel.get("directed") else "--")
-        inferred = "nearest" in (rel.get("source_method"), rel.get("target_method")) or \
-            "block_arrow" in (rel.get("source_method"), rel.get("target_method"))
-        line = f"[Arrow] {_describe(slide, rel.get('source'))} {arrow} {_describe(slide, rel.get('target'))}"
+        inferred = bool({"nearest", "inside", "block_arrow"} & {rel.get("source_method"), rel.get("target_method")})
+        line = (f"[Arrow] {_describe(slide, rel.get('source'), rel.get('source_at'))} {arrow} "
+                f"{_describe(slide, rel.get('target'), rel.get('target_at'))}")
         if rel.get("label"):
             line += f" ({rel['label']})"
         if not (rel.get("source") and rel.get("target")):
