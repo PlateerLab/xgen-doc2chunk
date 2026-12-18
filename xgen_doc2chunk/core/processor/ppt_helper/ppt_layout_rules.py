@@ -49,6 +49,28 @@ CAPTION_RX = re.compile(
     re.IGNORECASE,
 )
 KV_RX = re.compile(r"^\s*(?P<key>[^:：\n]{1,30}?)\s*[:：]\s*(?P<value>\S.{0,200})$")
+BRACKET_PAIRS = {"[": "]", "［": "］", "【": "】", "(": ")", "（": "）", "<": ">", "〈": "〉", "《": "》"}
+
+
+def unwrap_brackets(text: str) -> str:
+    """글 전체를 감싼 괄호 한 쌍을 벗긴다: '[작성자: 홍길동]' → '작성자: 홍길동'.
+
+    여는 괄호의 짝이 맨 끝 글자일 때만 벗긴다 — '(a) 값: (b)' 처럼 따로 닫히는 괄호는 그대로 둔다.
+    """
+    s = (text or "").strip()
+    if len(s) < 2 or BRACKET_PAIRS.get(s[0]) != s[-1]:
+        return text
+    depth = 0
+    for i, ch in enumerate(s):
+        if ch == s[0]:
+            depth += 1
+        elif ch == s[-1]:
+            depth -= 1
+            if depth == 0 and i != len(s) - 1:
+                return text
+    return s[1:-1].strip()
+
+
 DATE_RX = re.compile(r"^\s*(?P<a>\d{2,4})\s*(?P<s>[./-])\s*(?P<b>\d{1,2})\s*(?P=s)\s*(?P<c>\d{1,2})(?!\d)")
 
 
@@ -813,10 +835,23 @@ class _SlideRules:
                 targets.append((e["id"], rect_of(e), e))
         if not targets:
             return
+        title = next((self.by_id[h["element"]] for h in self.headings if h["level"] == 0), None)
+        title_rect = rect_of(title) if title is not None else None
+        if title_rect is not None and title_rect[3] - title_rect[1] >= 0.25 * self.h:
+            title_rect = None  # 제목 상자가 슬라이드 높이의 1/4 이상이면 띠로 보지 않는다
+
+        def in_title_band(t: Dict[str, Any]) -> bool:
+            # 제목과 같은 높이 띠에 놓인 글(작성자 · 날짜 · 문서 번호 같은 머리 정보)은 아래 그림의 캡션이 아니다
+            if title_rect is None:
+                return False
+            rt = rect_of(t)
+            return v_overlap(rt, title_rect) >= 0.5 * max(rt[3] - rt[1], 1)
+
         cands = [t for t in self._heading_texts()
                  if not (t.get("heading") or t.get("grid"))
                  and len((t.get("text") or "").strip()) <= self.cfg.caption_max_chars
-                 and 0 < len(_paragraph_texts(t)) <= 3]
+                 and 0 < len(_paragraph_texts(t)) <= 3
+                 and not in_title_band(t)]
         tol = _inch(0.05)
         pairs = []
         for t in cands:
@@ -1016,7 +1051,7 @@ class _SlideRules:
         for e in self.elements:
             if e["kind"] == "text":
                 for para in _paragraph_texts(e):
-                    m = KV_RX.match(para)
+                    m = KV_RX.match(unwrap_brackets(para))
                     if not m:
                         continue
                     key, value = m.group("key").strip(), m.group("value").strip()

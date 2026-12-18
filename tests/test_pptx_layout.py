@@ -17,7 +17,7 @@ from pptx.util import Inches
 from xgen_doc2chunk import LayoutExtractionError, detect_failure_marker
 from xgen_doc2chunk.core.failure import OLE_SIGNATURE
 from xgen_doc2chunk.core.processor.ppt_helper import RuleConfig, render_slide_text
-from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout_rules import xy_cut
+from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout_rules import unwrap_brackets, xy_cut
 
 TAG = re.compile(r"\[Image:[^\]]+\]")
 SLIDE_TAG = re.compile(r"\[Slide Number:\s*\d+\]")
@@ -298,6 +298,40 @@ def test_caption_below_a_picture(tmp_path, make_processor):
     (cap,) = _rels(s, "caption")
     assert cap["target"] == s["figures"][0]["id"] and cap["side"] == "below"
     assert "[Caption] Figure 1. Sample result" in processor.extract_text(path)
+
+
+def test_text_in_the_title_band_is_not_a_caption(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _titled(prs, "Review notes")
+    slide.shapes.title.top, slide.shapes.title.height = Inches(0.2), Inches(0.6)
+    # 오른쪽 그림 바로 위(0.2in)에 작성자 줄이 있지만 제목과 같은 띠다 — 캡션이 아니다
+    _textbox(slide.shapes, "[Author: Kim]", Inches(6.5), Inches(0.3), Inches(3), Inches(0.4))
+    _picture(slide.shapes, "gray", Inches(5.5), Inches(0.9), Inches(4), Inches(3))
+    # 왼쪽 그림 아래 글은 여전히 캡션이다
+    left = _picture(slide.shapes, "blue", Inches(0.5), Inches(1.5), Inches(4), Inches(2.5))
+    _textbox(slide.shapes, "Sample result", Inches(0.5), Inches(4.05), Inches(4), Inches(0.4))
+    path = _save(prs, tmp_path, "title_band.pptx")
+    s = _slide(make_processor(LAYOUT_ON).extract_layout(path))
+
+    (cap,) = _rels(s, "caption")
+    assert cap["source"] == _by_text(s, "Sample result")["id"] and cap["side"] == "below"
+    assert cap["target"] == _by_shape(s, left)["figure"]
+    assert not _by_text(s, "[Author: Kim]").get("caption_of")
+    # 괄호로 감싼 '키: 값' 도 필드로 읽는다(괄호는 키 · 값에 남기지 않는다)
+    assert {"key": "Author", "value": "Kim"}.items() <= next(f for f in s["fields"] if f["key"] == "Author").items()
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("[Author: Kim]", "Author: Kim"),
+    ("【 Note: A 】", "Note: A"),
+    ("(Lot: AB1(2))", "Lot: AB1(2)"),
+    ("(a) value: (b)", "(a) value: (b)"),
+    ("[x] y [z]", "[x] y [z]"),
+    ("Key: [v]", "Key: [v]"),
+    ("[", "["),
+])
+def test_unwrap_brackets(text, expected):
+    assert unwrap_brackets(text) == expected
 
 
 # --- tables -----------------------------------------------------------------
