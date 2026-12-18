@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-19
+
+0.6.1 출력을 내부 슬라이드 덱 3벌에서 다시 전수 점검해 찾은 오류를 고쳤다. 기본 설정의 `extract_text` 출력은
+0.6.1(= 0.5.2)과 바이트 단위로 같다.
+
+### Fixed
+- 캡션 오검출: 슬라이드 제목과 같은 높이 띠에 놓인 글(작성자 · 분석일 · 출처 같은 머리 정보)이 바로 아래 그림 ·
+  표의 캡션(`[Caption]`)으로 잡혔다. 0.6.1 에서 이런 줄이 제목 후보에서 빠지면서 드러났다. 이제 제목(level 0)과
+  세로로 자기 높이의 절반 이상 겹치는 글은 캡션 후보에서 뺀다(제목 상자가 슬라이드 높이의 1/4 이상이면 적용하지 않음).
+  글 자체는 그대로 나오고 `[Caption]` 표식만 붙지 않는다.
+- 필드(`fields`): 괄호 한 쌍으로 감싼 `[작성자: 홍길동]` 같은 줄이 키 `[작성자`, 값 `홍길동]` 처럼 괄호를 단 채
+  나왔다. 글 전체를 감싼 괄호(`[ ]` `【 】` `( )` `< >` 등)는 벗기고 읽는다. 여는 괄호의 짝이 맨 끝 글자일 때만
+  벗기므로 `(a) 값: (b)` 같은 글은 그대로다.
+
+### Tests
+- `tests/test_pptx_layout.py` 에 제목 띠 캡션 · 괄호 필드 1건, `unwrap_brackets` 7건.
+
 ## [0.6.1] - 2026-12-19
 
 0.6.0 레이아웃 규칙을 내부 슬라이드 덱 3벌에 돌려 찾은 오류와 `extract_text_fast` 결함을 고쳤다. 기본 설정의
