@@ -15,7 +15,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 EMU_PER_INCH = 914400
 Rect = Tuple[float, float, float, float]  # left, top, right, bottom
@@ -49,6 +49,23 @@ CAPTION_RX = re.compile(
     re.IGNORECASE,
 )
 KV_RX = re.compile(r"^\s*(?P<key>[^:：\n]{1,30}?)\s*[:：]\s*(?P<value>\S.{0,200})$")
+DATE_RX = re.compile(r"^\s*(?P<a>\d{2,4})\s*(?P<s>[./-])\s*(?P<b>\d{1,2})\s*(?P=s)\s*(?P<c>\d{1,2})(?!\d)")
+
+
+def looks_like_date(text: str) -> bool:
+    """'2024. 10. 15' · '24.01.15' · '2024-01-05' 처럼 날짜로 시작하면 참.
+
+    네 자리 연도, 점 뒤 공백, 0 으로 채운 두 자리('01' · '00') 중 하나가 있을 때만 날짜로 본다 —
+    '1.2.3 개요' · '13.1.2 절' · '1.0.1 판' 같은 절 번호는 날짜가 아니다.
+    """
+    m = DATE_RX.match(text or "")
+    if not m:
+        return False
+    parts = (m.group("a"), m.group("b"), m.group("c"))
+    return (len(parts[0]) >= 3 or " " in m.group(0).strip()
+            or any(len(x) == 2 and x.startswith("0") for x in parts))
+
+
 CONTINUED_RX = re.compile(
     r"\s*[\(（\[]?\s*(?:계속|continued|cont'?d\.?|cont\.)\s*[\)）\]]?\s*$", re.IGNORECASE
 )
@@ -434,8 +451,11 @@ class _SlideRules:
             rtype = "arrow" if (head or tail) else "line"
             if rtype == "line" and src[0] is None and tgt[0] is None:
                 continue
-            if src[0] is not None and src[0] == tgt[0] and "bound" not in (src[1], tgt[1]):
-                tgt = (None, None, 0.0)
+            if src[0] is not None and src[0] == tgt[0]:
+                if p0 is not None and p0 == p1:
+                    continue  # 길이 0 인 선: 이은 것이 없다
+                if "bound" not in (src[1], tgt[1]):
+                    tgt = (None, None, 0.0)
             self.relate({
                 "type": rtype, "via": c["id"], "source": src[0], "target": tgt[0],
                 "directed": bool(head) != bool(tail), "bidirectional": bool(head and tail),
@@ -629,6 +649,46 @@ class _SlideRules:
         return [t for t in self.kind("text")
                 if not (t.get("background") or t.get("label_of") or t.get("annotates"))]
 
+    def _diagram_texts(self) -> Set[str]:
+        """순서도 · 도식의 노드 글: 양끝이 서로 다른 요소로 정해진 화살표의 끝(화살촉 없는 선은 양끝이
+        연결점에 붙은 것만 — 밑줄 · 구분선이 근처 제목을 노드로 만들지 않게), 커넥터가 여럿인 그룹 안의 글."""
+        by_id = {e["id"]: e for e in self.elements}
+        nodes: Set[str] = set()
+        for r in self.relations:
+            if r["type"] == "line":
+                if (r.get("source_method"), r.get("target_method")) != ("bound", "bound"):
+                    continue
+            elif r["type"] != "arrow":
+                continue
+            if not (r.get("source") and r.get("target")) or r["source"] == r["target"]:
+                continue
+            for key in (r["source"], r["target"]):
+                nodes.add(key)
+                inner = by_id.get(key, {}).get("inner_text")
+                if inner:
+                    nodes.add(inner)
+        per_group = Counter(c["group_path"][0] for c in self.kind("connector") if c.get("group_path"))
+        for t in self.kind("text"):
+            path = t.get("group_path") or []
+            if path and per_group[path[0]] >= 2:
+                nodes.add(t["id"])
+        return nodes
+
+    @staticmethod
+    def _not_heading(rule: str, head: str, title: str) -> bool:
+        """규칙에 맞아도 제목이 아닌 꼴: 날짜, '라벨: 값' 메타, 문장, 숫자 · 기호뿐인 굵은 줄."""
+        if rule == "bracket":
+            return False
+        if looks_like_date(head):
+            return True
+        if rule in ("square", "bold_line") and any(ch in title for ch in ":：="):
+            return True
+        if title.rstrip().endswith((".", "。")):
+            return True
+        if rule == "bold_line" and len(re.findall(r"[^\W\d_]", title)) < 2:
+            return True
+        return False
+
     def _headings(self) -> None:
         texts = self._heading_texts()
         title, rule = None, None
@@ -648,6 +708,7 @@ class _SlideRules:
             title["heading"] = {"level": 0, "rule": rule}
             self.headings.append({"element": title["id"], "title": first_line(title.get("text"), 120),
                                   "level": 0, "rule": rule})
+        diagram = self._diagram_texts()
         for t in texts:
             if t is title:
                 continue
@@ -655,8 +716,11 @@ class _SlideRules:
             if not paras:
                 continue
             head = paras[0]
+            node = t["id"] in diagram  # 도식 노드는 'always' 규칙(【 】 등)만 제목으로 본다
             found = None
             for name, rx, level, mode in self.patterns:
+                if node and mode != "always":
+                    continue
                 m = rx.match(head)
                 if not m:
                     continue
@@ -665,14 +729,17 @@ class _SlideRules:
                         continue
                 groups = m.groupdict()
                 text = (groups.get("title") or head).strip()
+                if self._not_heading(name, head, text):
+                    continue
                 if level is None:
                     num = (groups.get("num") or "1").rstrip(".)")
                     level = min(len([x for x in num.split(".") if x]), 4) or 1
                 found = (name, text, level)
                 break
-            if found is None and len(paras) == 1 and len(head) <= self.cfg.bold_heading_max_chars:
+            if found is None and not node and len(paras) == 1 and len(head) <= self.cfg.bold_heading_max_chars:
                 runs = [r for p in t.get("paragraphs") or [] for r in p.get("runs") or [] if r.get("text", "").strip()]
-                if runs and all(r.get("bold") is True for r in runs) and not t.get("over_picture"):
+                if runs and all(r.get("bold") is True for r in runs) and not t.get("over_picture") \
+                        and not self._not_heading("bold_line", head, head):
                     found = ("bold_line", head, 3)
             if found:
                 name, text, level = found

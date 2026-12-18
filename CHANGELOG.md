@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-19
+
+0.6.0 레이아웃 규칙을 내부 슬라이드 덱 3벌에 돌려 찾은 오류와 `extract_text_fast` 결함을 고쳤다. 기본 설정의
+`extract_text` 출력은 0.6.0(= 0.5.2)과 바이트 단위로 같다.
+
+### Fixed
+- `DocumentProcessor.extract_text_fast` 가 모든 형식에서 `AttributeError` 를 냈다. 핸들러 등록부에 든 bound
+  method 에서 `extract_text_fast` 를 찾았기 때문이다. 이제 그 메서드의 핸들러 객체로 부르고, 함수로 등록된
+  핸들러는 `extract_text(extract_metadata=False)` 로 넘긴다. 실패 파일에서 예외 · 실패 표식은 `extract_text` 와 같다.
+- 레이아웃 글 `[Arrow]`: 한 그림 묶음 안의 조각끼리 이은 화살표가 `figure 2-f1 -> figure 2-f1` 처럼 보였다.
+  여러 조각으로 된 묶음의 그림은 `figure 2-f1 piece (0.00,0.00)-(1.00,0.50)`(묶음 안 비율 좌표, 묶음 전체를 덮는
+  조각은 생략)로 쓴다.
+- 레이아웃 글 `[Arrow]`: 한쪽 끝을 찾지 못한 화살표가 `[inferred 0.00]` 으로 쓰였다. 이제 `[unresolved]`.
+- 길이가 0 인 커넥터(시작점 = 끝점, 같은 도형의 같은 연결점)가 자기 자신을 잇는 관계를 만들었다. 관계를 만들지 않는다.
+- 제목 · 섹션 오검출: 다음은 `【 】` 같은 always 규칙이 아니면 제목으로 보지 않는다.
+  - 순서도 · 도식 노드(양끝이 확정된 화살표의 끝, 양끝이 연결점에 붙은 선의 끝, 커넥터가 2개 이상 든 그룹 안의 글).
+    화살촉 없는 근접 추정 선(밑줄 · 구분선)은 노드로 보지 않는다.
+  - 날짜(`2024. 10. 15` · `24.01.15` · `2024-01-05`: 네 자리 연도, 점 뒤 공백, `0` 으로 채운 두 자리 중 하나).
+    `1.2.3` · `13.1.2` · `1.0.1` 같은 절 번호는 그대로 제목.
+  - `□` · 굵은 한 줄 규칙의 `라벨: 값` · `=` 꼴, 마침표(`.` · `。`)로 끝나는 문장, 글자가 2개 미만인 굵은 줄(숫자 · 기호).
+
+### Tests
+- `tests/test_pptx_layout.py` 에 13건(길이 0 커넥터, 조각 표기, 미해결 표기, 제목 제외, 날짜 판별 8건,
+  공개 `extract_text_fast`). 13건 모두 0.6.0 코드에서는 실패한다.
+
 ## [0.6.0] - 2026-12-19
 
 프레젠테이션(PPTX)을 글만이 아니라 배치 그대로 읽는 레이아웃 IR(`DocumentProcessor.extract_layout`)과, 그 IR 로
