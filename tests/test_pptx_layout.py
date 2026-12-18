@@ -579,3 +579,123 @@ def test_other_formats_are_unsupported(tmp_path, processor):
 ])
 def test_detect_failure_marker(text, expected):
     assert detect_failure_marker(text) == expected
+
+
+# --- 0.6.1: connectors and figure pieces in the layout text --------------------
+
+def test_zero_length_connector_makes_no_relation(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    a = _box(slide.shapes, "NODE_A", Inches(1), Inches(3))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, 0, 0, Inches(1), Inches(1))
+    c.begin_connect(a, 3)
+    c.end_connect(a, 3)  # both ends on the same site: a stray zero-length line
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "zero.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    assert _rels(s, "arrow") == [] and _rels(s, "line") == []
+    assert "[Arrow]" not in processor.extract_text(path)
+
+
+def test_arrow_between_pieces_of_one_figure_names_the_pieces(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    top = _picture(slide.shapes, "red", Inches(2), Inches(1), Inches(4), Inches(2))
+    bottom = _picture(slide.shapes, "blue", Inches(2), Inches(3), Inches(4), Inches(2))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, 0, 0, Inches(1), Inches(1))
+    c.begin_connect(top, 1)
+    c.end_connect(bottom, 1)
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "pieces_arrow.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    (fig,) = s["figures"]
+    top_id, bottom_id = _by_shape(s, top)["id"], _by_shape(s, bottom)["id"]
+    assert set(fig["members"]) == {top_id, bottom_id}
+    (arrow,) = _rels(s, "arrow")
+    assert (arrow["source"], arrow["target"]) == (top_id, bottom_id)
+    (line,) = [l for l in processor.extract_text(path).splitlines() if l.startswith("[Arrow]")]
+    name = f"figure {fig['id']}"
+    assert line == f"[Arrow] {name} piece (0.00,0.00)-(1.00,0.50) -> {name} piece (0.00,0.50)-(1.00,1.00)"
+
+
+def test_arrow_with_a_missing_end_is_unresolved_not_inferred(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _blank(prs)
+    _box(slide.shapes, "NODE_A", Inches(1), Inches(3))
+    c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(2.6), Inches(3.5), Inches(9.6), Inches(7.2))
+    _arrowhead(c, "a:tailEnd")
+    path = _save(prs, tmp_path, "dangling.pptx")
+    processor = make_processor(LAYOUT_ON)
+    s = _slide(processor.extract_layout(path))
+
+    assert "connector_unresolved" in _codes(s)
+    (line,) = [l for l in processor.extract_text(path).splitlines() if l.startswith("[Arrow]")]
+    assert line == "[Arrow] NODE_A -> ? [unresolved]"
+
+
+# --- 0.6.1: lines that look like headings but are not -------------------------
+
+def _bold(shape):
+    for p in shape.text_frame.paragraphs:
+        for r in p.runs:
+            r.font.bold = True
+    return shape
+
+
+def test_diagram_nodes_dates_meta_and_sentences_are_not_headings(tmp_path, make_processor):
+    prs = Presentation()
+    slide = _titled(prs, "FLOW_TITLE")
+    keep = _box(slide.shapes, "【Flow step】", Inches(0.3), Inches(5.6))
+    check = _bold(_box(slide.shapes, "CHECK NODE", Inches(3.5), Inches(5.6)))
+    done = _bold(_box(slide.shapes, "NEXT NODE", Inches(6.7), Inches(5.6)))
+    for begin, end in ((keep, check), (check, done)):
+        c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, 0, 0, Inches(1), Inches(1))
+        c.begin_connect(begin, 3)
+        c.end_connect(end, 1)
+        _arrowhead(c, "a:tailEnd")
+    _bold(_textbox(slide.shapes, "2024. 01. 15", Inches(7), Inches(1.8)))
+    _textbox(slide.shapes, "[Author: Someone]", Inches(7), Inches(2.4))
+    _textbox(slide.shapes, "1. Overview", Inches(0.3), Inches(1.8), Inches(5))
+    _textbox(slide.shapes, "-. The two lots showed no difference.", Inches(0.3), Inches(2.5), Inches(6))
+    _textbox(slide.shapes, "-. Next step", Inches(0.3), Inches(3.2), Inches(5))
+    _bold(_textbox(slide.shapes, "Summary notes", Inches(0.3), Inches(4.2), Inches(5)))
+    path = _save(prs, tmp_path, "not_headings.pptx")
+    s = _slide(make_processor(LAYOUT_ON).extract_layout(path))
+
+    titles = {h["title"]: h["rule"] for h in s["sections"]}
+    assert titles == {"FLOW_TITLE": "placeholder", "Overview": "number", "Next step": "dash_dot",
+                      "Summary notes": "bold_line", "Flow step": "bracket"}
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("2024. 10. 15", True), ("2024-01-05 kickoff", True), ("24.01.15", True), ("22.00.11 note", True),
+    ("1.2.3 Detail", False), ("13.1.2 Section", False), ("1.0.1 Release", False), ("2.1 Detail", False),
+])
+def test_looks_like_date(text, expected):
+    from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout_rules import looks_like_date
+
+    assert looks_like_date(text) is expected
+
+
+# --- 0.6.1: DocumentProcessor.extract_text_fast -------------------------------
+
+def test_public_extract_text_fast_reads_pptx_and_docx(tmp_path, processor):
+    from docx import Document
+
+    prs = Presentation()
+    _textbox(_titled(prs, "FAST_TITLE").shapes, "FAST_BODY", Inches(1), Inches(3))
+    pptx_path = _save(prs, tmp_path, "fast.pptx")
+    doc = Document()
+    doc.add_paragraph("FAST_DOCX")
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "FAST_CELL"
+    docx_path = str(tmp_path / "fast.docx")
+    doc.save(docx_path)
+
+    pptx_text = processor.extract_text_fast(pptx_path)
+    assert "FAST_TITLE" in pptx_text and "FAST_BODY" in pptx_text and "[Image:" not in pptx_text
+    docx_text = processor.extract_text_fast(docx_path)
+    assert "FAST_DOCX" in docx_text and "FAST_CELL" in docx_text
