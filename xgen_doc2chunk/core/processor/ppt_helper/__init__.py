@@ -41,6 +41,7 @@ from xgen_doc2chunk.core.processor.ppt_helper.ppt_table import (
     convert_table_to_html,
     extract_table_as_text,
     debug_table_structure,
+    get_cell_fill,
 )
 
 # === Chart Extractor ===
@@ -53,7 +54,9 @@ from xgen_doc2chunk.core.processor.ppt_helper.ppt_shape import (
     get_shape_position,
     is_picture_shape,
     process_image_shape,
+    process_shape,
     process_group_shape,
+    iter_leaf_shapes,
 )
 
 # === Slide ===
@@ -83,13 +86,16 @@ __all__ = [
     "convert_table_to_html",
     "extract_table_as_text",
     "debug_table_structure",
+    "get_cell_fill",
     # Chart Extractor
     "PPTChartExtractor",
     # Shape
     "get_shape_position",
     "is_picture_shape",
     "process_image_shape",
+    "process_shape",
     "process_group_shape",
+    "iter_leaf_shapes",
     # Slide
     "extract_slide_notes",
     "merge_slide_elements",
