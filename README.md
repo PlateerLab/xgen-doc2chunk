@@ -254,7 +254,11 @@ layout["stats"]             # counts per kind: pictures, merged cells, connector
 Pictures are saved with the same image processor as `extract_text`, so `image.tag` in the IR
 is the tag `extract_text` writes for the same picture. Arrows drawn without being attached to
 shapes are matched to the nearest shape and get a `confidence` below 1 and a
-`connector_inferred` warning.
+`connector_inferred` warning. An arrow drawn on a picture that touches nothing else points at a
+spot in that picture: the end is the picture, `source_method` / `target_method` is `inside`,
+`source_at` / `target_at` is the spot as `[x, y]` fractions of the picture box, and the layout text
+gives the spot as fractions of the figure box: `[Arrow] figure 1-f1 at (0.25,0.25) -> ...`. An end that cannot be matched stays empty
+(`connector_unresolved`, `-> ? [unresolved]` in the text).
 
 #### Failures
 

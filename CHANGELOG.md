@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] - 2026-12-19
+
+0.6.2 출력의 화살표 관계를 내부 슬라이드 덱 3벌에서 전수 점검해 찾은 오류를 고쳤다. 기본 설정의
+`extract_text` 출력은 0.6.2(= 0.5.2)와 바이트 단위로 같다.
+
+### Fixed
+- 그림 위에 그린 화살표: 끝점을 찾을 때 선 전체를 감싼 요소는 후보에서 빠지므로, 그림 속 한 곳을 가리키는
+  화살표는 그 그림을 찾지 못해 끝이 비었다(`connector_unresolved`). 양끝이 모두 그림 안이면 관계는 IR 에만 남고
+  레이아웃 글에서는 줄이 통째로 빠졌다. 이제 화살촉이 있는 선의 끝이 다른 요소에 닿지 않고 선 전체가 한 그림
+  안에 있으면 그 그림으로 잇고, 그림 안 위치를 `source_at` / `target_at`(그림 상자 안 비율 [x, y])으로 남긴다.
+  방법은 `inside`, 신뢰도는 `RuleConfig.connector_inside_confidence`(기본 0.5), 경고는 `connector_inferred`.
+  글에서는 `[Arrow] figure 1-f1 at (0.25,0.25) -> figure 1-f1 at (0.50,0.75) [inferred 0.50]` 처럼 묶음 안 비율
+  좌표로 적는다.
+- 짧은 화살표: 길이가 끝점 반경(`connector_snap`, 0.3인치) 남짓이면 양끝이 같은 라벨 근처로 잡혀 한쪽 끝을
+  버렸다. 양끝이 근접 추정으로 같은 요소에 잡히면 그 요소에서 먼 끝을 그 요소를 빼고 다시 찾는다(그림 안 위치
+  포함). 다시 찾아도 없으면 전처럼 `[unresolved]` 다.
+- 화살촉 없는 선과, 글 상자 · 표 안에 그린 화살표(치수 표시 등)는 바꾸지 않았다.
+
+### Tests
+- `tests/test_pptx_layout.py` 에 그림 위 화살표 · 라벨에서 그림 속을 가리키는 화살표 · 짧은 화살표 · 바꾸지 않는
+  경우 4건.
+
 ## [0.6.2] - 2026-12-19
 
 0.6.1 출력을 내부 슬라이드 덱 3벌에서 다시 전수 점검해 찾은 오류를 고쳤다. 기본 설정의 `extract_text` 출력은
