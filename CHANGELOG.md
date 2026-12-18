@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-19
+
+프레젠테이션(PPTX)을 글만이 아니라 배치 그대로 읽는 레이아웃 IR(`DocumentProcessor.extract_layout`)과, 그 IR 로
+본문을 쓰는 선택지를 더했다. 모든 선택지는 기본값이 꺼져 있고, 기본 설정에서 `extract_text` 출력은 0.5.2 와
+바이트 단위로 같다(내부 슬라이드 덱 3벌과 기존 테스트로 확인).
+
+### Added
+- `DocumentProcessor.extract_layout(path)`: `.pptx` 를 dict(`format` "xgen-layout", `version` 1, `unit` "emu")로
+  읽는다. 요소마다 종류(text · picture · table · chart · diagram · ole · media · connector · shape · group · ink)와
+  슬라이드 좌표, z 순서, 그룹 경로, 채우기 · 선 색, 글자 서식을 남기고, 규칙으로 다음을 찾는다.
+  - 커넥터: 도형에 붙은 끝(`stCxn`/`endCxn`)은 그대로, 붙지 않은 끝은 가장 가까운 도형으로 잇고 `confidence`
+    와 `connector_inferred` 경고를 남긴다. 화살촉(`headEnd`/`tailEnd`)으로 방향을, 뒤집기 · 회전으로 끝점을 정한다.
+  - 그림: 그림 위 글(라벨), 그림 위 테두리 상자(표시 영역, 그림 안 비율 좌표와 색), 조각 그림 묶음
+    (`image_fragmented` 경고), 캡션.
+  - 표: 병합 셀(rowspan · colspan), 머리글 행 수와 병합 머리글 경로(`위 > 아래`), 셀 위에 얹은 글(셀 위치),
+    다음 슬라이드로 이어지는 표(같은 머리글).
+  - 제목 · 섹션(제목 자리표시자, 번호 · 괄호 · 로마 숫자 · 한글 순서 · 기호 패턴, 굵은 한 줄), XY-cut 읽기 순서,
+    테두리 없는 격자 표, 색 범례와 그 색을 쓴 요소, 강조(굵게 · 색 · 형광), 키:값 항목(`fields`), 경고.
+  - 그림은 `extract_text` 와 같은 이미지 처리기로 저장해 태그가 같다.
+- `config["presentation"]`: `layout_text`(기본 False. 본문을 IR 규칙 결과로 쓴다. 실패하면 기존 경로로 쓴다),
+  `compose_figures`(기본 False. 조각 그림 묶음마다 그림과 테두리 상자만 합친 그림 하나를 저장한다. 글자는
+  그리지 않는다), `layout_rules`(기본 {}. `RuleConfig` 기준값과 `section_patterns` 를 덮어쓴다. 모르는 키와 잘못된
+  값은 무시한다).
+- `layout_text` 는 규칙이 어디에도 넣지 않은 글 · 그림도 슬라이드 끝에 남겨, 기본 경로의 글을 잃지 않는다.
+  슬라이드 태그 · 메타데이터 머리 · `[Slide Notes]` · `[Empty Slide]` 형식은 기본 경로와 같다.
+- `LayoutExtractionError`(`ValueError` 하위)와 코드 `legacy_format`(바이너리 `.ppt`) · `corrupt` ·
+  `unsupported_format` · `parser_exception`.
+- `detect_failure_marker(text)`: `extract_text` 가 돌려주는 `[... processing failed: ...]` 표식을 찾는다(첫 줄만).
+  `extract_text` 의 동작은 바꾸지 않았다.
+- 테스트 39개(`tests/test_pptx_layout.py`, 합성 PPTX).
+
+### Docs
+- `ChunkResult.chunks_with_metadata` 설명에 `page_end` 를 넣었다.
+
 ## [0.5.2] - 2026-12-18
 
 프레젠테이션(PPTX)의 그룹 도형 처리를 바로잡고, 청크를 페이지·슬라이드 단위로 끊는 선택지를 더했다.

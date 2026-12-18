@@ -32,6 +32,7 @@ except PackageNotFoundError:
 
 # Expose core classes at top level
 from xgen_doc2chunk.core import DocumentProcessor
+from xgen_doc2chunk.core.failure import LayoutExtractionError, detect_failure_marker
 
 # Explicit subpackages
 from xgen_doc2chunk import core
@@ -41,6 +42,8 @@ __all__ = [
     "__version__",
     # Core classes
     "DocumentProcessor",
+    "LayoutExtractionError",
+    "detect_failure_marker",
     # Subpackages
     "core",
     "chunking",

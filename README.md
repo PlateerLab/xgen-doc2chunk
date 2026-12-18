@@ -220,9 +220,57 @@ Options, under `config["presentation"]`:
 |-----|---------|---------|
 | `include_hidden_slides` | `True` | Keep slides hidden in the slide show. When `False`, they are left out and the other slides keep the file's slide numbers |
 | `cell_fill` | `False` | Add `data-fill` to table cells whose fill is set on the cell: `'#RRGGBB'` or a theme color name such as `accent2` |
+| `layout_text` | `False` | Write the slide text from the layout IR (see below): reading order, `#` headings, figure groups with their labels, connectors, captions, legends, borderless grids as tables. Falls back to the default path when the IR cannot be built |
+| `compose_figures` | `False` | Save one composed picture for each group of picture fragments (pictures and outline boxes only, no text drawn). With `layout_text`, the composed picture replaces the pieces in the text |
+| `layout_rules` | `{}` | Override thresholds of the layout rules (`RuleConfig` fields, EMU) and add `section_patterns` as `[(name, regex, level), ...]`. Unknown keys and invalid values are ignored |
 
 ```python
 processor = DocumentProcessor(config={"presentation": {"include_hidden_slides": False}})
+```
+
+With every option at its default, the output of `extract_text` does not change.
+
+#### Layout IR
+
+`extract_layout` reads a `.pptx` file into a dict that keeps what plain text loses: where each
+element is, what is drawn on top of what, and how the elements relate.
+
+```python
+layout = processor.extract_layout("deck.pptx")
+
+layout["format"], layout["version"], layout["unit"]   # "xgen-layout", 1, "emu"
+for slide in layout["slides"]:
+    slide["elements"]       # text, picture, table, chart, diagram, connector, shape, group, ole, ...
+                            # with bbox (slide coordinates), z, depth, group_path, fill, line, runs
+    slide["reading_order"]  # block ids in reading order (XY-cut)
+    slide["sections"]       # headings (title placeholder, numbered/bracketed patterns, bold lines)
+    slide["figures"]        # picture groups with labels on them and marked regions
+    slide["relations"]      # arrow, marks, label, overlaps, annotates (text on a table cell), caption
+    slide["grids"], slide["legend"], slide["fields"], slide["warnings"]
+layout["links"]             # sections and tables continued on the next slide
+layout["stats"]             # counts per kind: pictures, merged cells, connectors, text over pictures, ...
+```
+
+Pictures are saved with the same image processor as `extract_text`, so `image.tag` in the IR
+is the tag `extract_text` writes for the same picture. Arrows drawn without being attached to
+shapes are matched to the nearest shape and get a `confidence` below 1 and a
+`connector_inferred` warning.
+
+#### Failures
+
+`extract_layout` raises `LayoutExtractionError` (a `ValueError`) with a `code`:
+`legacy_format` (binary `.ppt`; convert it to `.pptx` first), `corrupt`, `unsupported_format`
+or `parser_exception`.
+
+For historical reasons some handlers return a marker such as `[PPT file processing failed: ...]`
+from `extract_text` instead of raising. Check it before indexing the text:
+
+```python
+from xgen_doc2chunk import detect_failure_marker
+
+text = processor.extract_text(path)
+if detect_failure_marker(text):
+    ...  # record the failure instead of storing the marker as content
 ```
 
 ## Architecture

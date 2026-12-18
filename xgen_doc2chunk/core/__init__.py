@@ -43,6 +43,12 @@ from xgen_doc2chunk.core.functions.img_processor import (
     save_image_to_file,
 )
 
+# === Failure markers / layout errors ===
+from xgen_doc2chunk.core.failure import (
+    LayoutExtractionError,
+    detect_failure_marker,
+)
+
 # === Explicit Subpackage Imports ===
 from xgen_doc2chunk.core import processor
 from xgen_doc2chunk.core import functions
@@ -54,6 +60,9 @@ __all__ = [
     "clean_text",
     "clean_code_text",
     "sanitize_text_for_json",
+    # Failure markers / layout errors
+    "LayoutExtractionError",
+    "detect_failure_marker",
     # Image Processing
     "ImageProcessor",
     "save_image_to_file",
