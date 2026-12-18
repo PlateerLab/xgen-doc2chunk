@@ -9,6 +9,15 @@ Options (DocumentProcessor config["presentation"]):
   hidden slides are left out and the other slides keep the file's slide numbers.
 - cell_fill (default False): add data-fill='#RRGGBB' (or a theme color name) to table
   cells whose fill is set on the cell.
+- layout_text (default False): write the text from the layout IR (reading order, sections,
+  figure groups, labels on pictures, connectors, captions, legends, borderless grids). When
+  the IR cannot be built the handler falls back to the default path.
+- compose_figures (default False): when building the IR, also save one composed picture for
+  each group of picture fragments (pictures and outline boxes only, no text is drawn).
+- layout_rules (default {}): override RuleConfig values of the layout rules (EMU thresholds,
+  section patterns). Unknown keys are ignored.
+
+With every option at its default the output of extract_text is unchanged.
 """
 import logging
 from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
@@ -79,10 +88,93 @@ class PPTHandler(BaseHandler):
             opts = dict((self._config or {}).get("presentation") or {})
         except Exception:
             opts = {}
+        rules = opts.get("layout_rules")
         return {
             "include_hidden_slides": bool(opts.get("include_hidden_slides", True)),
             "cell_fill": bool(opts.get("cell_fill", False)),
+            "layout_text": bool(opts.get("layout_text", False)),
+            "compose_figures": bool(opts.get("compose_figures", False)),
+            "layout_rules": dict(rules) if isinstance(rules, dict) else {},
         }
+
+    def _read_chart(self, chart) -> Dict[str, Any]:
+        """Chart as a dict for the layout IR (values capped at 500 per series)."""
+        data = self.chart_extractor.extract(chart)
+        series = []
+        for s in (getattr(data, "series", None) or [])[:50]:
+            values = list((s or {}).get("values") or [])[:500]
+            series.append({"name": (s or {}).get("name"), "values": values})
+        has_data = bool(data.has_data()) if hasattr(data, "has_data") else bool(series)
+        return {
+            "chart_type": getattr(data, "chart_type", None),
+            "title": getattr(data, "title", None),
+            "categories": list(getattr(data, "categories", None) or [])[:500],
+            "series": series,
+            "has_data": has_data,
+            "text": self._format_chart_data(data),
+        }
+
+    def _open_presentation(self, current_file: "CurrentFile"):
+        """Presentation for the layout IR, or LayoutExtractionError with a code."""
+        from xgen_doc2chunk.core.failure import (
+            CORRUPT, LEGACY_FORMAT, LayoutExtractionError, sniff_container,
+        )
+        file_data = current_file.get("file_data", b"") or b""
+        container = sniff_container(file_data)
+        if container == "ole":
+            raise LayoutExtractionError(LEGACY_FORMAT, "binary .ppt file; convert it to .pptx")
+        if container != "zip":
+            raise LayoutExtractionError(CORRUPT, "not a zip package")
+        try:
+            prs = self.file_converter.convert(file_data, self.get_file_stream(current_file))
+        except Exception as e:
+            raise LayoutExtractionError(CORRUPT, type(e).__name__) from e
+        return self.preprocess(prs).clean_content
+
+    def _build_layout(self, prs, current_file: "CurrentFile", options: Dict[str, Any],
+                      processed_images: Set[str]) -> Dict[str, Any]:
+        from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout import LayoutBuilder
+        builder = LayoutBuilder(
+            image_processor=self.format_image_processor,
+            chart_reader=self._read_chart,
+            options=options,
+            processed_images=processed_images,
+        )
+        return builder.build(prs, file_name=current_file.get("file_name"))
+
+    def extract_layout(self, current_file: "CurrentFile") -> Dict[str, Any]:
+        """
+        Read a PPTX file into the layout IR (format "xgen-layout", version 1, unit "emu").
+
+        Pictures are saved with the same image processor as extract_text, so the image tags in
+        the IR are the tags extract_text writes for the same pictures.
+
+        Raises:
+            LayoutExtractionError: code "legacy_format" for a binary .ppt, "corrupt" when the
+                package cannot be opened, "parser_exception" when reading fails.
+        """
+        from xgen_doc2chunk.core.failure import PARSER_EXCEPTION, LayoutExtractionError
+        file_path = current_file.get("file_path", "unknown")
+        self.logger.info(f"PPT layout: {file_path}")
+        prs = self._open_presentation(current_file)
+        try:
+            return self._build_layout(prs, current_file, self._presentation_options(), set())
+        except LayoutExtractionError:
+            raise
+        except Exception as e:
+            raise LayoutExtractionError(PARSER_EXCEPTION, type(e).__name__) from e
+
+    def _extract_ppt_layout_text(self, current_file: "CurrentFile", extract_metadata: bool,
+                                 options: Dict[str, Any]) -> str:
+        from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout import render_layout_text
+        prs = self._open_presentation(current_file)
+        metadata_text = self.extract_and_format_metadata(prs) if extract_metadata else ""
+        layout = self._build_layout(prs, current_file, options, set())
+        text = render_layout_text(layout, self.create_slide_tag, metadata_text or "")
+        stats = layout.get("stats") or {}
+        self.logger.info(f"Layout PPT: {len(layout.get('slides') or [])} slides, "
+                         f"{stats.get('warnings', 0)} warnings")
+        return text
 
     def extract_text(
         self,
@@ -103,6 +195,13 @@ class PPTHandler(BaseHandler):
         """
         file_path = current_file.get("file_path", "unknown")
         self.logger.info(f"PPT processing: {file_path}")
+        options = self._presentation_options()
+        if options["layout_text"]:
+            try:
+                return self._extract_ppt_layout_text(current_file, extract_metadata, options)
+            except Exception as e:
+                self.logger.warning(f"Layout PPT processing failed ({type(e).__name__}: {e}); "
+                                    f"using the default path: {file_path}")
         return self._extract_ppt_enhanced(current_file, extract_metadata)
 
     def extract_text_fast(self, current_file: "CurrentFile") -> str:

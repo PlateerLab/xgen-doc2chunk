@@ -65,6 +65,22 @@ from xgen_doc2chunk.core.processor.ppt_helper.ppt_slide import (
     merge_slide_elements,
 )
 
+# === Layout IR ===
+from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout_rules import (
+    RuleConfig,
+    apply_slide_rules,
+    link_slides,
+)
+from xgen_doc2chunk.core.processor.ppt_helper.ppt_layout import (
+    LAYOUT_FORMAT,
+    LAYOUT_VERSION,
+    LayoutBuilder,
+    compose_figures,
+    document_stats,
+    render_layout_text,
+    render_slide_text,
+)
+
 
 __all__ = [
     # Constants
@@ -99,4 +115,15 @@ __all__ = [
     # Slide
     "extract_slide_notes",
     "merge_slide_elements",
+    # Layout IR
+    "RuleConfig",
+    "apply_slide_rules",
+    "link_slides",
+    "LAYOUT_FORMAT",
+    "LAYOUT_VERSION",
+    "LayoutBuilder",
+    "compose_figures",
+    "document_stats",
+    "render_layout_text",
+    "render_slide_text",
 ]
