@@ -118,6 +118,7 @@ class ChunkResult:
         Each chunk dictionary contains:
             - text: Chunk text content
             - page_number: Page number where chunk starts
+            - page_end: Page number of the chunk's last line (>= page_number)
             - line_start: Starting line number
             - line_end: Ending line number
             - global_start: Global character start position
@@ -614,6 +615,61 @@ class DocumentProcessor:
             self._logger.warning("OCR processing requested but no ocr_engine is configured. Skipping OCR.")
 
         return text
+
+    #: Extensions that extract_layout reads.
+    LAYOUT_TYPES = frozenset({'ppt', 'pptx'})
+
+    def extract_layout(
+        self,
+        file_path: Union[str, Path],
+        file_extension: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Read a presentation into the layout IR.
+
+        The IR is a dict with ``format`` "xgen-layout", ``version`` 1 and ``unit`` "emu". Each
+        slide lists its elements (text, picture, table, chart, diagram, connector, group, ...)
+        with slide coordinates, z order and group path, and the results of the layout rules:
+        reading order, sections, figure groups, labels on pictures, connector links, table
+        notes, captions, legends, fields and warnings. Pictures are saved with the same image
+        processor and tags as :meth:`extract_text`.
+
+        Options come from ``config["presentation"]`` (include_hidden_slides, cell_fill,
+        compose_figures, layout_rules).
+
+        Args:
+            file_path: File path
+            file_extension: File extension (if None, auto-extracted from file_path)
+
+        Returns:
+            Layout IR dict
+
+        Raises:
+            FileNotFoundError: If file cannot be found
+            LayoutExtractionError: code "unsupported_format" for other extensions,
+                "legacy_format" for a binary .ppt, "corrupt" when the file cannot be opened,
+                "parser_exception" when reading fails
+        """
+        from xgen_doc2chunk.core.failure import UNSUPPORTED_FORMAT, LayoutExtractionError
+
+        file_path_str = str(file_path)
+        if not os.path.exists(file_path_str):
+            raise FileNotFoundError(f"File not found: {file_path_str}")
+
+        if file_extension is None:
+            file_extension = os.path.splitext(file_path_str)[1].lstrip('.')
+        ext = file_extension.lower().lstrip('.')
+
+        if ext not in self.LAYOUT_TYPES or not self.is_supported(ext):
+            raise LayoutExtractionError(UNSUPPORTED_FORMAT, f"extension: {ext}")
+
+        self._logger.info(f"Extracting layout from: {file_path_str} (ext={ext})")
+        current_file = self._create_current_file(file_path_str, ext)
+        handler = self._get_handler(ext)
+        owner = getattr(handler, '__self__', None)
+        if owner is None or not hasattr(owner, 'extract_layout'):
+            raise LayoutExtractionError(UNSUPPORTED_FORMAT, f"no layout reader for: {ext}")
+        return owner.extract_layout(current_file)
 
     def extract_text_fast(
         self,
