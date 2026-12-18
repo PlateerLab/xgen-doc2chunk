@@ -23,7 +23,7 @@ import io
 import logging
 import math
 import re
-from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from pptx.oxml.ns import qn
 
@@ -824,6 +824,20 @@ def compose_figures(slide: Dict[str, Any], blobs: Dict[str, bytes], image_proces
 # 레이아웃 글 (선택: config["presentation"]["layout_text"])
 # ---------------------------------------------------------------------------
 
+def _piece_region(figure_bbox: Sequence[float], piece_bbox: Sequence[float]) -> str:
+    fx, fy, fw, fh = figure_bbox
+    px, py, pw, ph = piece_bbox
+
+    def frac(value: float, origin: float, size: float) -> float:
+        return min(max((value - origin) / size, 0.0), 1.0) if size > 0 else 0.0
+
+    x0, y0 = frac(px, fx, fw), frac(py, fy, fh)
+    x1, y1 = frac(px + max(pw, 0), fx, fw), frac(py + max(ph, 0), fy, fh)
+    if x0 <= 0.01 and y0 <= 0.01 and x1 >= 0.99 and y1 >= 0.99:
+        return ""  # 묶음 전체를 덮는 조각(큰 그림 위에 작은 그림을 얹은 경우)은 묶음 이름으로 충분
+    return f"piece ({x0:.2f},{y0:.2f})-({x1:.2f},{y1:.2f})"
+
+
 def _describe(slide: Dict[str, Any], key: Optional[str]) -> str:
     if not key:
         return "?"
@@ -838,8 +852,16 @@ def _describe(slide: Dict[str, Any], key: Optional[str]) -> str:
     if e.get("figure"):
         fig = next((f for f in slide.get("figures") or [] if f["id"] == e["figure"]), None)
         if fig and fig.get("caption") and by_id.get(fig["caption"], {}).get("text"):
-            return first_line(by_id[fig["caption"]]["text"], 60)
-        return f"figure {e['figure']}"
+            name = first_line(by_id[fig["caption"]]["text"], 60)
+        else:
+            name = f"figure {e['figure']}"
+        # 여러 조각으로 된 묶음이면 어느 조각인지 묶음 안 비율 좌표로 밝힌다
+        # (조각끼리 이은 화살표가 'figure X -> figure X' 로 보이지 않게).
+        if fig and len(fig.get("members") or []) > 1 and fig.get("bbox") and e.get("bbox"):
+            piece = _piece_region(fig["bbox"], e["bbox"])
+            if piece:
+                name += " " + piece
+        return name
     if e.get("caption") and by_id.get(e["caption"], {}).get("text"):
         return first_line(by_id[e["caption"]]["text"], 60)
     return f"{e['kind']} {e['id']}"
@@ -957,7 +979,9 @@ def render_slide_text(slide: Dict[str, Any]) -> str:
         line = f"[Arrow] {_describe(slide, rel.get('source'))} {arrow} {_describe(slide, rel.get('target'))}"
         if rel.get("label"):
             line += f" ({rel['label']})"
-        if inferred:
+        if not (rel.get("source") and rel.get("target")):
+            line += " [unresolved]"  # 한쪽 끝을 찾지 못함(추정 아님)
+        elif inferred:
             line += f" [inferred {rel.get('confidence', 0):.2f}]"
         out.append(line)
     for entry in slide.get("legend") or []:

@@ -708,7 +708,14 @@ class DocumentProcessor:
 
         current_file = self._create_current_file(file_path_str, ext)
         handler = self._get_handler(ext)
-        return handler.extract_text_fast(current_file)
+        # 등록부에는 핸들러 객체가 아니라 bound method(handler.extract_text)가 들어 있다 —
+        # 그 메서드에서 .extract_text_fast 를 찾으면 늘 AttributeError 였다. 객체로 부른다.
+        owner = getattr(handler, '__self__', None)
+        if owner is not None and hasattr(owner, 'extract_text_fast'):
+            return owner.extract_text_fast(current_file)
+        return self.extract_text(
+            file_path_str, file_extension=ext, extract_metadata=False, ocr_processing=False,
+        )
 
     # =========================================================================
     # Public Methods - Text Chunking
